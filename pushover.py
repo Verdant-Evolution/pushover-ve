@@ -5,12 +5,46 @@ import time
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
+from tempfile import NamedTemporaryFile
 from typing import Optional
 
 import requests
+import segno
+from term_image import disable_queries
+from term_image.image import BlockImage
+
+disable_queries()
+
 
 LOGGER = logging.getLogger(__name__)
 ENDPOINT = "https://api.pushover.net/1/messages.json"
+
+
+@dataclass
+class Application:
+    token: str
+    subscription_code: Optional[str] = None
+
+
+def get_subscription_url(app: Application) -> Optional[str]:
+    if app.subscription_code is not None:
+        return f"https://pushover.net/subscribe/{app.subscription_code}"
+    return None
+
+
+def display_subscription_qr(app: Application):
+    url = get_subscription_url(app)
+    if url is None:
+        LOGGER.warning(
+            "No subscription code set for application. Cannot display QR code."
+        )
+        return
+
+    qr = segno.make(url)
+    with NamedTemporaryFile(suffix=".png") as tmp:
+        qr.save(tmp.name)
+        image = BlockImage.from_file(tmp.name)
+        print(image)
 
 
 def _get_environment_user_tokens() -> list[str]:
@@ -20,7 +54,7 @@ def _get_environment_user_tokens() -> list[str]:
     return list(map(str.strip, tokens.split(",")))
 
 
-def _get_user_tokens():
+def _get_user_tokens() -> list[str]:
     tokens = USERS.get() + _get_environment_user_tokens()
     if len(tokens) > 50:
         LOGGER.warning(
@@ -29,12 +63,24 @@ def _get_user_tokens():
     return tokens
 
 
-def _make_key(token: str, users: str, message: str, additional_keys: str):
-    return f"{token}:{users}:{message}:{additional_keys}"
+def _get_application():
+    app = APPLICATION.get() or Application(token=os.getenv("PUSHOVER_TOKEN"))
+    if app.token is None:
+        LOGGER.warning("Pushover token not set in environment or application context.")
+    return app
 
 
-MESSAGE_CACHE = contextvars.ContextVar("message_cache", default=set())
-USERS = contextvars.ContextVar("users", default=[])
+def _make_key(token: str, users: list[str], message: str, additional_keys: str):
+    return f"{token}:{users.join()}:{message}:{additional_keys}"
+
+
+MESSAGE_CACHE: contextvars.ContextVar[set[str]] = contextvars.ContextVar(
+    "message_cache", default=set()
+)
+USERS: contextvars.ContextVar[list[str]] = contextvars.ContextVar("users", default=[])
+APPLICATION: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "application", default=None
+)
 
 
 def notify(
@@ -44,9 +90,9 @@ def notify(
     retry: Optional[int] = None,
     expire: Optional[float] = None,
 ):
-    token = os.getenv("PUSHOVER_TOKEN")
+    token = _get_application().token
     users = _get_user_tokens()
-    if token is None or users is None:
+    if token is None or len(users) == 0:
         LOGGER.warning("Pushover token or user tokens not set. Skipping notification.")
         LOGGER.warning(f"Message: {message}")
         return
@@ -157,7 +203,7 @@ def emergency(
     Applications sending emergency notifications are issued a receipt that can be used to get the status of a notification
     and find out whether it was acknowledged, or automatically receive a callback when the user has acknowledged the notification.
     """
-    token = os.getenv("PUSHOVER_TOKEN")
+    token = _get_application().token
     users = _get_user_tokens()
     if token is None or users is None:
         raise ValueError("Pushover token or user tokens not set.")
@@ -251,11 +297,19 @@ def emergency_with_ack(mesage: str, retry: int, expire: float) -> EmergencyStatu
 
 
 @contextmanager
-def application_context(*user_tokens: str):
-    message_cache_token = MESSAGE_CACHE.set(set())
-    user_tokens_token = USERS.set(list(user_tokens))
+def context_var(var: contextvars.ContextVar, value):
+    token = var.set(value)
     try:
         yield
     finally:
-        MESSAGE_CACHE.reset(message_cache_token)
-        USERS.reset(user_tokens_token)
+        var.reset(token)
+
+
+@contextmanager
+def application_context(app: Application, *user_tokens: str):
+    with (
+        context_var(APPLICATION, app),
+        context_var(USERS, list(user_tokens)),
+        context_var(MESSAGE_CACHE, set()),
+    ):
+        yield
