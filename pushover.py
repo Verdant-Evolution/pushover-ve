@@ -20,31 +20,47 @@ LOGGER = logging.getLogger(__name__)
 ENDPOINT = "https://api.pushover.net/1/messages.json"
 
 
+@contextmanager
+def context_var(var: contextvars.ContextVar, value):
+    token = var.set(value)
+    try:
+        yield
+    finally:
+        var.reset(token)
+
+
 @dataclass
 class Application:
     token: str
     subscription_code: Optional[str] = None
+    
+    @property
+    def subscription_url(self) -> Optional[str]:
+        if self.subscription_code is not None:
+            return f"https://pushover.net/subscribe/{self.subscription_code}"
+        return None
+
+    def print_subscription_qr(self):
+        url = self.subscription_url
+        if url is None:
+            LOGGER.warning(
+                "No subscription code set for application. Cannot display QR code."
+            )
+            return
+
+        qr = segno.make(url)
+        with NamedTemporaryFile(suffix=".png") as tmp:
+            qr.save(tmp.name)
+            image = BlockImage.from_file(tmp.name)
+            print(image)
 
 
-def get_subscription_url(app: Application) -> Optional[str]:
-    if app.subscription_code is not None:
-        return f"https://pushover.net/subscribe/{app.subscription_code}"
-    return None
-
-
-def display_subscription_qr(app: Application):
-    url = get_subscription_url(app)
-    if url is None:
-        LOGGER.warning(
-            "No subscription code set for application. Cannot display QR code."
-        )
-        return
-
-    qr = segno.make(url)
-    with NamedTemporaryFile(suffix=".png") as tmp:
-        qr.save(tmp.name)
-        image = BlockImage.from_file(tmp.name)
-        print(image)
+    @contextmanager
+    def context(self, user_tokens: List[str]):
+        with context_var(APPLICATION, self), \
+            context_var(USERS, list(user_tokens)), \
+            context_var(MESSAGE_CACHE, set()):
+            yield
 
 
 def _get_environment_user_tokens() -> List[str]:
@@ -64,7 +80,6 @@ def _get_user_tokens() -> List[str]:
 
 
 def _get_application():
-
     app = APPLICATION.get()
     if app is None:
         env_token = os.getenv("PUSHOVER_TOKEN")
@@ -304,20 +319,3 @@ def wait_for_emergency_ack(
 def emergency_with_ack(mesage: str, retry: int, expire: float) -> EmergencyStatus:
     receipt = emergency(mesage, retry, expire)
     return wait_for_emergency_ack(receipt)
-
-
-@contextmanager
-def context_var(var: contextvars.ContextVar, value):
-    token = var.set(value)
-    try:
-        yield
-    finally:
-        var.reset(token)
-
-
-@contextmanager
-def application_context(app: Application, *user_tokens: str):
-    with context_var(APPLICATION, app), \
-         context_var(USERS, list(user_tokens)), \
-         context_var(MESSAGE_CACHE, set()):
-        yield
