@@ -10,3 +10,5 @@ build
 eggs
 parts
 sdist
+
+.venv
