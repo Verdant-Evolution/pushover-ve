@@ -3,8 +3,5 @@ name = "pushover-ve"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.10"
-dependencies = [
-    "segno>=1.6.6",
-    "term-image>=0.7.2",
-]
+requires-python = ">=3.8"
+dependencies = ["segno>=1.6.6", "term-image>=0.7.2"]

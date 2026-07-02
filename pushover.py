@@ -6,7 +6,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from tempfile import NamedTemporaryFile
-from typing import Optional
+from typing import List, Optional, Set
 
 import requests
 import segno
@@ -47,14 +47,14 @@ def display_subscription_qr(app: Application):
         print(image)
 
 
-def _get_environment_user_tokens() -> list[str]:
+def _get_environment_user_tokens() -> List[str]:
     tokens = os.getenv("PUSHOVER_USERS")
     if tokens is None:
         return []
     return list(map(str.strip, tokens.split(",")))
 
 
-def _get_user_tokens() -> list[str]:
+def _get_user_tokens() -> List[str]:
     tokens = USERS.get() + _get_environment_user_tokens()
     if len(tokens) > 50:
         LOGGER.warning(
@@ -64,21 +64,29 @@ def _get_user_tokens() -> list[str]:
 
 
 def _get_application():
-    app = APPLICATION.get() or Application(token=os.getenv("PUSHOVER_TOKEN"))
+
+    app = APPLICATION.get()
+    if app is None:
+        env_token = os.getenv("PUSHOVER_TOKEN")
+        if env_token is None:
+            raise RuntimeError(
+                "Pushover token not set in environment or application context."
+            )
+        app = Application(token=env_token)
     if app.token is None:
         LOGGER.warning("Pushover token not set in environment or application context.")
     return app
 
 
-def _make_key(token: str, users: list[str], message: str, additional_keys: str):
-    return f"{token}:{users.join()}:{message}:{additional_keys}"
+def _make_key(token: str, users: List[str], message: str, additional_keys: str):
+    return f"{token}:{','.join(users)}:{message}:{additional_keys}"
 
 
-MESSAGE_CACHE: contextvars.ContextVar[set[str]] = contextvars.ContextVar(
+MESSAGE_CACHE: contextvars.ContextVar[Set[str]] = contextvars.ContextVar(
     "message_cache", default=set()
 )
-USERS: contextvars.ContextVar[list[str]] = contextvars.ContextVar("users", default=[])
-APPLICATION: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+USERS: contextvars.ContextVar[List[str]] = contextvars.ContextVar("users", default=[])
+APPLICATION: contextvars.ContextVar[Optional[Application]] = contextvars.ContextVar(
     "application", default=None
 )
 
@@ -238,8 +246,10 @@ LAST_POLL_TS = defaultdict(float)
 
 
 def throttle_emergency_polling(receipt: EmergencyReceipt):
-
-    while (wait_time := LAST_POLL_TS[receipt] + 5 - time.time()) > 0:
+    while True:
+        wait_time = LAST_POLL_TS[receipt] + 5 - time.time()
+        if wait_time <= 0:
+            break
         time.sleep(wait_time)
     LAST_POLL_TS[receipt] = time.time()
 
@@ -307,9 +317,7 @@ def context_var(var: contextvars.ContextVar, value):
 
 @contextmanager
 def application_context(app: Application, *user_tokens: str):
-    with (
-        context_var(APPLICATION, app),
-        context_var(USERS, list(user_tokens)),
-        context_var(MESSAGE_CACHE, set()),
-    ):
+    with context_var(APPLICATION, app), \
+         context_var(USERS, list(user_tokens)), \
+         context_var(MESSAGE_CACHE, set()):
         yield
