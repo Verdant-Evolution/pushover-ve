@@ -5,7 +5,7 @@ import time
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import List, Optional, Set
+from typing import List, Optional, Set, Union
 
 import requests
 import segno
@@ -28,6 +28,7 @@ def context_var(var: contextvars.ContextVar, value):
 class Application:
     token: str
     subscription_code: Optional[str] = None
+    group_key: Optional[str] = None
     
     @property
     def subscription_url(self) -> Optional[str]:
@@ -47,7 +48,11 @@ class Application:
         qr.terminal(compact=True)
 
     @contextmanager
-    def context(self, user_tokens: List[str]):
+    def context(self, user_tokens: List[str] = []):
+        if user_tokens and self.group_key is not None:
+            raise ValueError(
+                "Cannot provide both user tokens and a group key at the same time."
+            )
         with context_var(APPLICATION, self), \
             context_var(USERS, list(user_tokens)), \
             context_var(MESSAGE_CACHE, set()):
@@ -84,7 +89,9 @@ def _get_application():
     return app
 
 
-def _make_key(token: str, users: List[str], message: str, additional_keys: str):
+def _make_key(token: str, users: Union[List[str],str], message: str, additional_keys: str):
+    if isinstance(users, str):
+        users = [users]
     return f"{token}:{','.join(users)}:{message}:{additional_keys}"
 
 
@@ -105,9 +112,9 @@ def notify(
     expire: Optional[float] = None,
 ):
     token = _get_application().token
-    users = _get_user_tokens()
-    if token is None or len(users) == 0:
-        LOGGER.warning("Pushover token or user tokens not set. Skipping notification.")
+    users = _get_user_tokens() or _get_application().group_key
+    if token is None or not users:
+        LOGGER.warning("Pushover token or user tokens/group key not set. Skipping notification.")
         LOGGER.warning(f"Message: {message}")
         return
 
@@ -138,6 +145,7 @@ def notify(
     except requests.RequestException as e:
         LOGGER.error(f"Failed to send Pushover notification: {e}")
         LOGGER.error(f"Message: {message}")
+        LOGGER.error(f"data: {data}")
 
     return
 
