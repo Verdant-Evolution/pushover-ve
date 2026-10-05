@@ -49,11 +49,7 @@ class Application:
             return
 
         qr = segno.make(url)
-        with NamedTemporaryFile(suffix=".png") as tmp:
-            qr.save(tmp.name)
-            image = BlockImage.from_file(tmp.name)
-            print(image)
-
+        qr.terminal(compact=True)
 
     @contextmanager
     def context(self, user_tokens: List[str]):
