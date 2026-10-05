@@ -5,15 +5,10 @@ import time
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
-from tempfile import NamedTemporaryFile
 from typing import List, Optional, Set
 
 import requests
 import segno
-from term_image import disable_queries
-from term_image.image import BlockImage
-
-disable_queries()
 
 
 LOGGER = logging.getLogger(__name__)
